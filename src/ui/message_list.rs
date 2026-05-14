@@ -6,12 +6,12 @@ use std::{
 use chrono::{DateTime, Datelike, Local};
 use log::trace;
 use ratatui::{
-    Frame,
     buffer::Buffer,
     layout::{Constraint, Layout, Rect},
     style::{Style, Stylize},
     text::Line,
     widgets::{Block, Borders, Paragraph, StatefulWidget, Widget},
+    Frame,
 };
 use ratatui_image::StatefulImage;
 use textwrap;
@@ -211,17 +211,19 @@ fn render_message(
                             .alignment(alignment)
                             .render(media_area, buf);
 
-                        if let FileKind::Image | FileKind::Sticker = data.kind {
-                            let already_loading = matches!(
-                                app.metadata.get(&message.info.id),
-                                Some(Metadata::File(FileMeta::Loading))
-                            );
-                            if !already_loading {
-                                app.tx
-                                    .send(AppInput::App(AppEvent::LoadFilePreview(
-                                        message.info.id.clone(),
-                                    )))
-                                    .unwrap();
+                        if app.auto_load_images {
+                            if let FileKind::Image | FileKind::Sticker = data.kind {
+                                let already_loading = matches!(
+                                    app.metadata.get(&message.info.id),
+                                    Some(Metadata::File(FileMeta::Loading))
+                                );
+                                if !already_loading {
+                                    app.tx
+                                        .send(AppInput::App(AppEvent::LoadFilePreview(
+                                            message.info.id.clone(),
+                                        )))
+                                        .unwrap();
+                                }
                             }
                         }
                     }

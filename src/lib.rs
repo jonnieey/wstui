@@ -219,6 +219,7 @@ pub struct App<'a> {
     pub filtered_chats: Vec<wr::JID>,
 
     pub should_quit: bool,
+    pub auto_load_images: bool,
 
     pub tx: mpsc::Sender<AppInput>,
     pub rx: mpsc::Receiver<AppInput>,
@@ -286,6 +287,7 @@ impl Default for App<'_> {
             input_border: vim::Mode::Insert.block(),
             input_widget,
             should_quit: false,
+            auto_load_images: false,
             tx,
             rx,
             input_reader_control,
@@ -1049,6 +1051,22 @@ impl App<'_> {
                 self.message_list_state.select_last();
             } else if self.key_matches(&[Key::k(KeyCode::Esc)]) {
                 self.message_list_state.reset();
+            } else if self.key_matches(&[Key::ctrl('n')]) {
+                self.mark_current_messages_as_read();
+            } else if self.key_matches(&[Key::ctrl('i')]) {
+                self.auto_load_images = !self.auto_load_images;
+                self.image_cache.clear();
+                for (msg_id, meta) in self.metadata.iter_mut() {
+                    if let Metadata::File(FileMeta::Loaded) = meta {
+                        if let Some(msg) = self.messages.get(msg_id) {
+                            if let wr::MessageContent::File(file) = &msg.message {
+                                if matches!(file.kind, wr::FileKind::Image | wr::FileKind::Sticker) {
+                                    *meta = Metadata::File(FileMeta::Downloaded);
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             if let Some(msg_id) = self.message_list_state.get_selected_message()
@@ -1103,6 +1121,22 @@ impl App<'_> {
                 }
             }
 
+        }
+    }
+
+    fn mark_current_messages_as_read(&self) {
+        if let Some(chat_jid) = self.get_selected_chat() {
+            if let Some(selected_idx) = self.message_list_state.selected {
+                if let Some(messages) = self.chat_messages.get(&chat_jid) {
+                    let ids: Vec<wr::MessageId> = messages
+                        .iter()
+                        .rev()
+                        .take(selected_idx + 1)
+                        .cloned()
+                        .collect();
+                    wr::mark_read(&chat_jid, &ids);
+                }
+            }
         }
     }
 

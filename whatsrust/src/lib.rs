@@ -254,6 +254,7 @@ unsafe extern "C" {
     fn C_Disconnect();
     fn C_PairPhone(phone: *const c_char) -> *const c_char;
     fn C_DownloadFile(file_id: *const c_char, base_path: *const c_char) -> u8;
+    fn C_MarkRead(chat: CJID, msg_ids: *const *const c_char, count: i32);
 
     fn C_SetMessageHandler(message_cb: CMessageCallback, data: *mut c_void);
     fn C_SetEventHandler(event_cb: CEventCallback, data: *mut c_void);
@@ -509,6 +510,16 @@ pub fn send_message(jid: &JID, content: &MessageContent, quoted_message: Option<
     let (_quote_id_owner, quote_id, quote_sender) = quote_to_ffi(quoted_message);
 
     unsafe { C_SendMessage(jid_c, msg_type, content_ptr, quote_id, quote_sender) }
+}
+
+pub fn mark_read(chat: &JID, message_ids: &[MessageId]) {
+    let jid_c = CJID::from(chat);
+    let ids_c: Vec<CString> = message_ids
+        .iter()
+        .map(|id| CString::new(id.as_ref()).unwrap())
+        .collect();
+    let ptrs: Vec<*const c_char> = ids_c.iter().map(|cs| cs.as_ptr()).collect();
+    unsafe { C_MarkRead(jid_c, ptrs.as_ptr(), message_ids.len() as i32) }
 }
 
 /// Returns all contacts and groups as (JID, display name). Includes LID aliases for contacts.

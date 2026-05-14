@@ -1001,4 +1001,21 @@ func C_Disconnect() {
 	client.Disconnect()
 }
 
+//export C_MarkRead
+func C_MarkRead(cchat C.JID, cMsgIds **C.char, cCount C.int) {
+	chatJID := cToJid(cchat)
+	count := int(cCount)
+	msgIds := make([]string, 0, count)
+	if cMsgIds != nil {
+		slice := unsafe.Slice(cMsgIds, count)
+		for _, cstr := range slice {
+			msgIds = append(msgIds, C.GoString(cstr))
+		}
+	}
+	err := client.MarkRead(context.Background(), msgIds, time.Now(), chatJID, chatJID)
+	if err != nil {
+		LOG_ERROR("Failed to mark read: %v", err)
+	}
+}
+
 func main() {} // Required for CGO
