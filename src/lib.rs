@@ -14,6 +14,7 @@ use db::DatabaseHandler;
 use arboard::Clipboard;
 use directories::ProjectDirs;
 use log::{debug, error, info, trace};
+use open;
 use notify_rust::Notification;
 use ratatui::crossterm::ExecutableCommand;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
@@ -271,6 +272,7 @@ pub struct App<'a> {
     pub auto_load_videos: bool,
     pub auto_load_documents: bool,
     pub auto_load_audio: bool,
+    pub open_after_download: Option<wr::MessageId>,
     pub config: Config,
 
     pub tx: mpsc::Sender<AppInput>,
@@ -345,6 +347,7 @@ impl Default for App<'_> {
             auto_load_videos: config.auto_load_videos,
             auto_load_documents: config.auto_load_documents,
             auto_load_audio: config.auto_load_audio,
+            open_after_download: None,
             config,
             tx,
             rx,
@@ -566,8 +569,21 @@ impl App<'_> {
                         false // We will redraw after the preview is loaded
                     }
                     AppEvent::SetFileState(message_id, state) => {
+                        let is_downloaded = matches!(state, FileMeta::Downloaded);
                         self.metadata
                             .insert(message_id.clone(), Metadata::File(state));
+
+                        if is_downloaded {
+                            if self.open_after_download.as_ref() == Some(&message_id) {
+                                self.open_after_download = None;
+                                if let Some(msg) = self.messages.get(&message_id) {
+                                    if let wr::MessageContent::File(content) = &msg.message {
+                                        let path = self.media_path.join(content.path.as_ref());
+                                        open::that(path).ok();
+                                    }
+                                }
+                            }
+                        }
 
                         true
                     }
@@ -1133,11 +1149,17 @@ impl App<'_> {
                             // open::that(file.).unwrap();
                         }
                         wr::MessageContent::File(content) => {
-                            match open::that(self.media_path.join(content.path.as_ref())) {
-                                Ok(_) => {}
-                                Err(e) => {
-                                    error!("Failed to open file {}: {:?}", content.path, e);
-                                }
+                            let full_path = self.media_path.join(content.path.as_ref());
+                            if full_path.exists() {
+                                open::that(full_path).ok();
+                            } else {
+                                self.open_after_download = Some(msg.info.id.clone());
+                                self.tx
+                                    .send(AppInput::App(AppEvent::DownloadFile(
+                                        msg.info.id.clone(),
+                                        content.file_id.clone(),
+                                    )))
+                                    .unwrap();
                             }
                         }
                     }
