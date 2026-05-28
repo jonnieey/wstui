@@ -24,7 +24,6 @@ use ratatui_image::picker::{Picker, ProtocolType};
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{Resize, ResizeEncodeRender};
 use ratatui_textarea::TextArea;
-use rfd::FileDialog;
 use ui::message_list::MessageListState;
 use ui::message_list::{IMAGE_HEIGHT, IMAGE_WIDTH};
 use vim::Vim;
@@ -43,6 +42,55 @@ pub fn get_contact_name(contact: &wr::Contact) -> Option<Arc<str>> {
         Some(format!("+ {}", contact.business_name.clone()).into())
     } else {
         None
+    }
+}
+
+pub struct Config {
+    pub file_picker_command: Option<String>,
+    pub auto_load_images: bool,
+    pub auto_load_videos: bool,
+    pub auto_load_documents: bool,
+    pub auto_load_audio: bool,
+}
+
+fn load_config() -> Config {
+    let mut cmd = None;
+    let mut auto_load_images = false;
+    let mut auto_load_videos = false;
+    let mut auto_load_documents = false;
+    let mut auto_load_audio = false;
+    if let Some(project_dirs) = ProjectDirs::from("com", "nullptr", "wstui") {
+        let config_path = project_dirs.config_dir().join("config");
+        if let Ok(content) = std::fs::read_to_string(config_path) {
+            for line in content.lines() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                if let Some(eq) = line.find('=') {
+                    let key = line[..eq].trim();
+                    let value = line[eq + 1..].trim();
+                    if key == "file_picker_command" {
+                        cmd = Some(value.to_string());
+                    } else if key == "auto_load_images" {
+                        auto_load_images = value == "true";
+                    } else if key == "auto_load_videos" {
+                        auto_load_videos = value == "true";
+                    } else if key == "auto_load_documents" {
+                        auto_load_documents = value == "true";
+                    } else if key == "auto_load_audio" {
+                        auto_load_audio = value == "true";
+                    }
+                }
+            }
+        }
+    }
+    Config {
+        file_picker_command: cmd,
+        auto_load_images,
+        auto_load_videos,
+        auto_load_documents,
+        auto_load_audio,
     }
 }
 
@@ -220,6 +268,10 @@ pub struct App<'a> {
 
     pub should_quit: bool,
     pub auto_load_images: bool,
+    pub auto_load_videos: bool,
+    pub auto_load_documents: bool,
+    pub auto_load_audio: bool,
+    pub config: Config,
 
     pub tx: mpsc::Sender<AppInput>,
     pub rx: mpsc::Receiver<AppInput>,
@@ -249,6 +301,8 @@ impl Default for App<'_> {
 
         let (tx, rx) = mpsc::channel::<AppInput>();
         let input_reader_control = Arc::new((Mutex::new(InputReaderState::Running), Condvar::new()));
+
+        let config = load_config();
 
         Self {
             db_handler: DatabaseHandler::new(&data_dir.join("whatsapp.db")),
@@ -287,7 +341,11 @@ impl Default for App<'_> {
             input_border: vim::Mode::Insert.block(),
             input_widget,
             should_quit: false,
-            auto_load_images: false,
+            auto_load_images: config.auto_load_images,
+            auto_load_videos: config.auto_load_videos,
+            auto_load_documents: config.auto_load_documents,
+            auto_load_audio: config.auto_load_audio,
+            config,
             tx,
             rx,
             input_reader_control,
@@ -881,12 +939,12 @@ impl App<'_> {
                     self.attached_file = None;
                 }
                 if self.key_matches(&[Key::c(' '), Key::c('a'), Key::c('i')]) {
-                    if let Some(path) = FileDialog::new().pick_file() {
+                    if let Some(path) = self.pick_file() {
                         self.attached_file =
                             Some((path.to_str().unwrap().into(), wr::FileKind::Image));
                     }
                 } else if self.key_matches(&[Key::c(' '), Key::c('a'), Key::c('d')]) {
-                    if let Some(path) = FileDialog::new().pick_file() {
+                    if let Some(path) = self.pick_file() {
                         self.attached_file =
                             Some((path.to_str().unwrap().into(), wr::FileKind::Document));
                     }
@@ -896,6 +954,14 @@ impl App<'_> {
                     } else {
                         error!("Failed to get text from clipboard");
                     }
+                } else if self.key_matches(&[Key::c(' '), Key::c('l'), Key::c('i')]) {
+                    self.toggle_auto_load_images();
+                } else if self.key_matches(&[Key::c(' '), Key::c('l'), Key::c('v')]) {
+                    self.toggle_auto_load_videos();
+                } else if self.key_matches(&[Key::c(' '), Key::c('l'), Key::c('d')]) {
+                    self.toggle_auto_load_documents();
+                } else if self.key_matches(&[Key::c(' '), Key::c('l'), Key::c('a')]) {
+                    self.toggle_auto_load_audio();
                 }
             }
         }
@@ -1053,20 +1119,6 @@ impl App<'_> {
                 self.message_list_state.reset();
             } else if self.key_matches(&[Key::ctrl('n')]) {
                 self.mark_current_messages_as_read();
-            } else if self.key_matches(&[Key::ctrl('i')]) {
-                self.auto_load_images = !self.auto_load_images;
-                self.image_cache.clear();
-                for (msg_id, meta) in self.metadata.iter_mut() {
-                    if let Metadata::File(FileMeta::Loaded) = meta {
-                        if let Some(msg) = self.messages.get(msg_id) {
-                            if let wr::MessageContent::File(file) = &msg.message {
-                                if matches!(file.kind, wr::FileKind::Image | wr::FileKind::Sticker) {
-                                    *meta = Metadata::File(FileMeta::Downloaded);
-                                }
-                            }
-                        }
-                    }
-                }
             }
 
             if let Some(msg_id) = self.message_list_state.get_selected_message()
@@ -1137,6 +1189,65 @@ impl App<'_> {
                     wr::mark_read(&chat_jid, &ids);
                 }
             }
+        }
+    }
+
+    fn toggle_auto_load_images(&mut self) {
+        self.auto_load_images = !self.auto_load_images;
+        if !self.auto_load_images {
+            self.image_cache.clear();
+            for (msg_id, meta) in self.metadata.iter_mut() {
+                if let Metadata::File(FileMeta::Loaded) = meta {
+                    if let Some(msg) = self.messages.get(msg_id) {
+                        if let wr::MessageContent::File(file) = &msg.message {
+                            if matches!(file.kind, wr::FileKind::Image | wr::FileKind::Sticker) {
+                                *meta = Metadata::File(FileMeta::Downloaded);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn toggle_auto_load_videos(&mut self) {
+        self.auto_load_videos = !self.auto_load_videos;
+    }
+
+    fn toggle_auto_load_documents(&mut self) {
+        self.auto_load_documents = !self.auto_load_documents;
+    }
+
+    fn toggle_auto_load_audio(&mut self) {
+        self.auto_load_audio = !self.auto_load_audio;
+    }
+
+    fn pick_file(&self) -> Option<PathBuf> {
+        if let Some(template) = &self.config.file_picker_command {
+            let sel_file = std::env::temp_dir().join(format!("wstui_sel_{}", std::process::id()));
+            let _ = std::fs::remove_file(&sel_file);
+            let cmd = template.replace("%1", sel_file.to_str().unwrap());
+            let parts: Vec<&str> = cmd.split_whitespace().collect();
+            if parts.is_empty() {
+                return None;
+            }
+            let status = std::process::Command::new(parts[0])
+                .args(&parts[1..])
+                .status()
+                .ok()?;
+            if !status.success() {
+                return None;
+            }
+            let path = std::fs::read_to_string(&sel_file).ok()?;
+            let _ = std::fs::remove_file(&sel_file);
+            let path = path.trim().to_string();
+            if path.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(path))
+            }
+        } else {
+            rfd::FileDialog::new().pick_file()
         }
     }
 

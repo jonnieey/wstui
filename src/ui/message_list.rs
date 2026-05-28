@@ -195,15 +195,27 @@ fn render_message(
 
             match app.metadata.get(&message.info.id) {
                 None => {
-                    Paragraph::new(format!("🔗 {} +", data.path))
-                        .alignment(alignment)
-                        .render(media_area, buf);
-                    app.tx
-                        .send(AppInput::App(AppEvent::DownloadFile(
-                            message.info.id.clone(),
-                            data.file_id.clone(),
-                        )))
-                        .unwrap();
+                    let do_download = match data.kind {
+                        FileKind::Image | FileKind::Sticker => app.auto_load_images,
+                        FileKind::Video => app.auto_load_videos,
+                        FileKind::Document => app.auto_load_documents,
+                        FileKind::Audio => app.auto_load_audio,
+                    };
+                    if do_download {
+                        Paragraph::new(format!("🔗 {} +", data.path))
+                            .alignment(alignment)
+                            .render(media_area, buf);
+                        app.tx
+                            .send(AppInput::App(AppEvent::DownloadFile(
+                                message.info.id.clone(),
+                                data.file_id.clone(),
+                            )))
+                            .unwrap();
+                    } else {
+                        Paragraph::new(format!("🔗 {} .", data.path))
+                            .alignment(alignment)
+                            .render(media_area, buf);
+                    }
                 }
                 Some(Metadata::File(meta)) => match meta {
                     FileMeta::Downloaded => {
