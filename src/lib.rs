@@ -271,6 +271,7 @@ pub struct App<'a> {
     pub key_sequence_active: bool,
 
     pub show_logs: bool,
+    pub show_help: bool,
 
     pub vim: Vim,
     pub input_widget: TextArea<'a>,
@@ -352,6 +353,7 @@ impl Default for App<'_> {
             filtered_chats: Vec::new(),
 
             show_logs: false,
+            show_help: false,
             vim: Vim::new(vim::Mode::Insert),
             input_border: vim::Mode::Insert.block(),
             input_widget,
@@ -825,9 +827,24 @@ impl App<'_> {
                 if key == Key::k(KeyCode::Esc) && self.key_buffer.len() > 0 {
                     self.key_buffer.clear();
                     return;
-                } else {
-                    self.key_buffer.push(key);
                 }
+
+                if key_event.code == KeyCode::Char('?') {
+                    let in_insert = matches!(self.selected_widget, SelectedWidget::Input)
+                        && self.vim.mode == vim::Mode::Insert;
+                    if !in_insert || self.show_help {
+                        self.show_help = !self.show_help;
+                        return;
+                    }
+                }
+                if self.show_help {
+                    if key == Key::k(KeyCode::Esc) {
+                        self.show_help = false;
+                    }
+                    return;
+                }
+
+                self.key_buffer.push(key);
 
                 if self.key_matches(&[Key::ctrl('q')]) {
                     self.db_handler.stop();

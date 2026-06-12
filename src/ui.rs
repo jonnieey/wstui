@@ -7,7 +7,7 @@ use message_list::{get_quoted_text, render_messages};
 use ratatui::{
     layout::{Constraint, Layout, Position, Rect},
     style::{Style, Stylize},
-    widgets::{Block, Borders, List, Paragraph},
+    widgets::{Block, Borders, Clear, List, Paragraph, Wrap},
     Frame,
 };
 use ratatui_image::{Resize, StatefulImage};
@@ -87,6 +87,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
         render_contacts(frame, app, contacts_area);
         render_chats(frame, app, chat_area);
     }
+
+    if app.show_help {
+        render_help(frame, app);
+    }
 }
 
 fn render_logs(frame: &mut Frame, area: Rect) {
@@ -149,6 +153,82 @@ fn render_contacts(frame: &mut Frame, app: &mut App, area: Rect) {
         .highlight_style(ratatui::style::Style::default().fg(ratatui::style::Color::Green));
 
     frame.render_stateful_widget(list, list_area, &mut app.chat_list_state);
+}
+
+fn help_bindings(app: &App) -> Vec<(String, String)> {
+    let bindings: Vec<(&str, &str)> = match app.selected_widget {
+        crate::SelectedWidget::ChatList => vec![
+            ("j/k", "Navigate chats"),
+            ("/", "Search contacts"),
+            ("Enter", "Open selected chat"),
+            ("Esc", "Deselect / cancel search"),
+            ("Ctrl+l", "Focus MessageList"),
+        ],
+        crate::SelectedWidget::Input => vec![
+            ("Ctrl+x", "Send message"),
+            ("Ctrl+e", "Edit externally"),
+            ("<space> a f", "Attach file(s)"),
+            ("<space> a r", "Pop last attachment"),
+            ("<space> a R", "Clear all attachments"),
+            ("<space> p", "Paste clipboard"),
+            ("<space> r", "Remove quote"),
+            ("<space> l i", "Toggle auto-load images"),
+            ("<space> l v", "Toggle auto-load videos"),
+            ("<space> l d", "Toggle auto-load docs"),
+            ("<space> l a", "Toggle auto-load audio"),
+            ("Ctrl+k", "Focus MessageList"),
+            ("Ctrl+h", "Focus ChatList"),
+        ],
+        crate::SelectedWidget::MessageList => vec![
+            ("j/k", "Select message"),
+            ("g g / G", "First / last message"),
+            ("Ctrl+n", "Mark as read"),
+            ("o", "Open file"),
+            ("r", "Reply / quote"),
+            ("Enter", "View detail"),
+            ("y", "Copy to clipboard"),
+            ("g q", "Jump to quoted"),
+            ("Ctrl+j", "Focus Input"),
+            ("Ctrl+h", "Focus ChatList"),
+        ],
+        crate::SelectedWidget::MessageView => vec![("Esc", "Back to MessageList")],
+    };
+    bindings
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+fn render_help(frame: &mut Frame, app: &App) {
+    let area = frame.area();
+    let width = area.width.min(60);
+    let height = area.height.min(30);
+    let x = (area.width - width) / 2;
+    let y = (area.height - height) / 2;
+    let help_area = Rect {
+        x,
+        y,
+        width,
+        height,
+    };
+
+    frame.render_widget(Clear, help_area);
+
+    let bindings = help_bindings(app);
+    let mut lines: Vec<ratatui::text::Line> = bindings
+        .iter()
+        .map(|(key, desc)| ratatui::text::Line::raw(format!("  {:<16}  {}", key, desc)))
+        .collect();
+    lines.push(ratatui::text::Line::raw(""));
+    lines.push(ratatui::text::Line::raw("  [?]  Close help").dark_gray());
+
+    let block = Block::bordered()
+        .title(" Help ")
+        .style(Style::default())
+        .border_style(Style::default().fg(ratatui::style::Color::Cyan));
+    let inner = block.inner(help_area);
+    frame.render_widget(block, help_area);
+    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }
 
 pub fn render_chats(frame: &mut Frame, app: &mut App, area: Rect) {
