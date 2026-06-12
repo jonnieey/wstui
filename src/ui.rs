@@ -5,10 +5,10 @@ use crate::{App, SelectedWidget};
 use log::trace;
 use message_list::{get_quoted_text, render_messages};
 use ratatui::{
-    Frame,
     layout::{Constraint, Layout, Position, Rect},
     style::{Style, Stylize},
     widgets::{Block, Borders, List, Paragraph},
+    Frame,
 };
 use ratatui_image::{Resize, StatefulImage};
 use tui_logger::TuiLoggerWidget;
@@ -182,24 +182,33 @@ pub fn render_chats(frame: &mut Frame, app: &mut App, area: Rect) {
             );
         }
 
-        if let Some((path, typ)) = &app.attached_file {
-            let file_type_str = match typ {
-                wr::FileKind::Image => "Image",
-                wr::FileKind::Video => "Video",
-                wr::FileKind::Audio => "Audio",
-                wr::FileKind::Document => "Document",
-                wr::FileKind::Sticker => "Sticker",
-            };
+        if !app.attached_files.is_empty() {
+            let n = app.attached_files.len() as u16;
             let [attach_area, input_areaa] =
-                Layout::vertical([Constraint::Length(1), Constraint::Percentage(100)])
+                Layout::vertical([Constraint::Length(n), Constraint::Percentage(100)])
                     .areas(input_area);
 
             input_area = input_areaa;
 
-            frame.render_widget(
-                Paragraph::new(format!("🔗 {}: {}", file_type_str, path)).dark_gray(),
-                attach_area,
-            );
+            for (i, (path, typ)) in app.attached_files.iter().enumerate() {
+                let file_type_str = match typ {
+                    wr::FileKind::Image => "Image",
+                    wr::FileKind::Video => "Video",
+                    wr::FileKind::Audio => "Audio",
+                    wr::FileKind::Document => "Document",
+                    wr::FileKind::Sticker => "Sticker",
+                };
+                let row = Rect {
+                    x: attach_area.x,
+                    y: attach_area.y + i as u16,
+                    width: attach_area.width,
+                    height: 1,
+                };
+                frame.render_widget(
+                    Paragraph::new(format!("🔗 {}: {}", file_type_str, path)).dark_gray(),
+                    row,
+                );
+            }
         }
 
         frame.render_widget(&app.input_widget, input_area);

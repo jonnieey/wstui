@@ -32,6 +32,19 @@ use whatsrust as wr;
 
 use crate::ui::text_input::TextInput;
 
+fn detect_file_kind(path: &str) -> wr::FileKind {
+    let ext = std::path::Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase());
+    match ext.as_deref() {
+        Some("jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp") => wr::FileKind::Image,
+        Some("mp4" | "mov" | "avi" | "mkv" | "webm") => wr::FileKind::Video,
+        Some("mp3" | "ogg" | "wav" | "flac" | "aac") => wr::FileKind::Audio,
+        _ => wr::FileKind::Document,
+    }
+}
+
 pub fn get_contact_name(contact: &wr::Contact) -> Option<Arc<str>> {
     if !contact.full_name.is_empty() {
         Some(contact.full_name.clone())
@@ -245,7 +258,7 @@ pub struct App<'a> {
     pub history_sync_percent: Option<u8>,
 
     pub quoting_message: Option<wr::Message>,
-    pub attached_file: Option<(Arc<str>, wr::FileKind)>,
+    pub attached_files: Vec<(Arc<str>, wr::FileKind)>,
     pub message_list_state: MessageListState,
     pub metadata: HashMap<wr::MessageId, Metadata>,
     pub image_cache: HashMap<Arc<str>, StatefulProtocol>,
@@ -327,7 +340,7 @@ impl Default for App<'_> {
             image_cache: HashMap::new(),
             default_protocol_type,
             quoting_message: None,
-            attached_file: None,
+            attached_files: Vec::new(),
             picker: Arc::new(Mutex::new(picker)),
             selected_widget: SelectedWidget::ChatList,
 
@@ -923,23 +936,25 @@ impl App<'_> {
             if self.key_matches(&[Key::ctrl('x')]) {
                 if let Some(c) = self.get_selected_chat() {
                     let text = self.input_widget.lines().join("\n");
-                    let msg = if let Some((path, typ)) = &self.attached_file {
-                        wr::MessageContent::File(wr::FileContent {
-                            kind: typ.clone(),
-                            path: path.clone(),
-                            file_id: "".into(),
-                            caption: Some(text.into()),
-                        })
-                    } else {
-                        wr::MessageContent::Text(text.into())
-                    };
 
-                    wr::send_message(&c, &msg, self.quoting_message.as_ref());
+                    if self.attached_files.is_empty() {
+                        let msg = wr::MessageContent::Text(text.into());
+                        wr::send_message(&c, &msg, self.quoting_message.as_ref());
+                    } else {
+                        for (path, typ) in self.attached_files.drain(..) {
+                            let msg = wr::MessageContent::File(wr::FileContent {
+                                kind: typ,
+                                path,
+                                file_id: "".into(),
+                                caption: Some(text.clone().into()),
+                            });
+                            wr::send_message(&c, &msg, self.quoting_message.as_ref());
+                        }
+                    }
 
                     self.input_widget.select_all();
                     self.input_widget.delete_next_char();
                     self.quoting_message = None;
-                    self.attached_file = None;
                 }
                 return;
             } else if self.key_matches(&[Key::ctrl('e')]) {
@@ -952,17 +967,15 @@ impl App<'_> {
                 }
 
                 if self.key_matches(&[Key::c(' '), Key::c('a'), Key::c('r')]) {
-                    self.attached_file = None;
+                    self.attached_files.pop();
+                } else if self.key_matches(&[Key::c(' '), Key::c('a'), Key::c('R')]) {
+                    self.attached_files.clear();
                 }
-                if self.key_matches(&[Key::c(' '), Key::c('a'), Key::c('i')]) {
+                if self.key_matches(&[Key::c(' '), Key::c('a'), Key::c('f')]) {
                     if let Some(path) = self.pick_file() {
-                        self.attached_file =
-                            Some((path.to_str().unwrap().into(), wr::FileKind::Image));
-                    }
-                } else if self.key_matches(&[Key::c(' '), Key::c('a'), Key::c('d')]) {
-                    if let Some(path) = self.pick_file() {
-                        self.attached_file =
-                            Some((path.to_str().unwrap().into(), wr::FileKind::Document));
+                        let kind = detect_file_kind(path.to_str().unwrap());
+                        self.attached_files
+                            .push((path.to_str().unwrap().into(), kind));
                     }
                 } else if self.key_matches(&[Key::c(' '), Key::c('p')]) {
                     if let Ok(text) = self.clipboard.get_text() {
