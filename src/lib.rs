@@ -972,7 +972,7 @@ impl App<'_> {
                     self.attached_files.clear();
                 }
                 if self.key_matches(&[Key::c(' '), Key::c('a'), Key::c('f')]) {
-                    if let Some(path) = self.pick_file() {
+                    for path in self.pick_files() {
                         let kind = detect_file_kind(path.to_str().unwrap());
                         self.attached_files
                             .push((path.to_str().unwrap().into(), kind));
@@ -1257,32 +1257,35 @@ impl App<'_> {
         self.auto_load_audio = !self.auto_load_audio;
     }
 
-    fn pick_file(&self) -> Option<PathBuf> {
+    fn pick_files(&self) -> Vec<PathBuf> {
         if let Some(template) = &self.config.file_picker_command {
             let sel_file = std::env::temp_dir().join(format!("wstui_sel_{}", std::process::id()));
             let _ = std::fs::remove_file(&sel_file);
             let cmd = template.replace("%1", sel_file.to_str().unwrap());
             let parts: Vec<&str> = cmd.split_whitespace().collect();
             if parts.is_empty() {
-                return None;
+                return Vec::new();
             }
             let status = std::process::Command::new(parts[0])
                 .args(&parts[1..])
-                .status()
-                .ok()?;
-            if !status.success() {
-                return None;
+                .status();
+            match status {
+                Ok(s) if s.success() => {}
+                _ => return Vec::new(),
             }
-            let path = std::fs::read_to_string(&sel_file).ok()?;
+            let content = std::fs::read_to_string(&sel_file).unwrap_or_default();
             let _ = std::fs::remove_file(&sel_file);
-            let path = path.trim().to_string();
-            if path.is_empty() {
-                None
-            } else {
-                Some(PathBuf::from(path))
-            }
+            content
+                .lines()
+                .map(|l| l.trim().to_string())
+                .filter(|l| !l.is_empty())
+                .map(PathBuf::from)
+                .collect()
         } else {
-            rfd::FileDialog::new().pick_file()
+            rfd::FileDialog::new()
+                .pick_file()
+                .into_iter()
+                .collect()
         }
     }
 
