@@ -1180,12 +1180,19 @@ impl App<'_> {
                 && let Some(msg) = self.messages.get(&msg_id).cloned() {
                 if self.key_matches(&[Key::c('o')]) {
                     match &msg.message {
-                        wr::MessageContent::Text(_text) => {
-                            // let mut file = tempfile::tempfile().unwrap();
-                            //
-                            // file.write_all(text.as_bytes()).unwrap();
-                            //
-                            // open::that(file.).unwrap();
+                        wr::MessageContent::Text(text) => {
+                            if let Some(url) = text
+                                .match_indices("http://")
+                                .chain(text.match_indices("https://"))
+                                .find_map(|(start, _)| {
+                                    let end = text[start..]
+                                        .find(|c: char| c.is_whitespace())
+                                        .map_or(text.len(), |len| start + len);
+                                    Some(text[start..end].to_string())
+                                })
+                            {
+                                open::that(url).ok();
+                            }
                         }
                         wr::MessageContent::File(content) => {
                             let full_path = self.media_path.join(content.path.as_ref());

@@ -183,7 +183,7 @@ fn help_bindings(app: &App) -> Vec<(String, String)> {
             ("j/k", "Select message"),
             ("g g / G", "First / last message"),
             ("Ctrl+n", "Mark as read"),
-            ("o", "Open file"),
+            ("o", "Open file / link"),
             ("r", "Reply / quote"),
             ("Enter", "View detail"),
             ("y", "Copy to clipboard"),

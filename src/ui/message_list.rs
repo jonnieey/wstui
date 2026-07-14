@@ -9,7 +9,7 @@ use ratatui::{
     buffer::Buffer,
     layout::{Constraint, Layout, Rect},
     style::{Style, Stylize},
-    text::Line,
+    text::{Line, Span},
     widgets::{Block, Borders, Paragraph, StatefulWidget, Widget},
     Frame,
 };
@@ -176,9 +176,32 @@ fn render_message(
 
     match &message.message {
         wr::MessageContent::Text(text) => {
+            let link_style = Style::new().cyan().underlined();
             let lines = textwrap::wrap(text, content_area.width as usize)
                 .iter()
-                .map(|line| Line::raw(line.to_string()))
+                .map(|line| {
+                    let urls = extract_urls(line);
+                    if urls.is_empty() {
+                        Line::raw(line.to_string())
+                    } else {
+                        let spans: Vec<Span> = {
+                            let mut spans = Vec::new();
+                            let mut prev = 0;
+                            for (start, end) in urls {
+                                if start > prev {
+                                    spans.push(Span::raw(line[prev..start].to_string()));
+                                }
+                                spans.push(Span::styled(line[start..end].to_string(), link_style));
+                                prev = end;
+                            }
+                            if prev < line.len() {
+                                spans.push(Span::raw(line[prev..].to_string()));
+                            }
+                            spans
+                        };
+                        Line::from(spans)
+                    }
+                })
                 .collect::<Vec<_>>();
             Paragraph::new(lines)
                 .alignment(alignment)
@@ -563,6 +586,18 @@ impl MessageListState {
         let selected = self.selected.unwrap_or_default();
         self.select(Some(selected.saturating_sub(amount as usize)));
     }
+}
+
+fn extract_urls(text: &str) -> Vec<(usize, usize)> {
+    text.match_indices("http://")
+        .chain(text.match_indices("https://"))
+        .map(|(start, _)| {
+            let end = text[start..]
+                .find(|c: char| c.is_whitespace())
+                .map_or(text.len(), |len| start + len);
+            (start, end)
+        })
+        .collect()
 }
 
 pub fn get_quoted_text(msg: &wr::Message) -> Arc<str> {
