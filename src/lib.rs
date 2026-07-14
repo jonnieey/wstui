@@ -7,6 +7,7 @@ use std::{collections::HashMap, sync::Arc, sync::Condvar, sync::Mutex};
 use std::{fs, thread};
 
 pub mod db;
+pub mod emoji;
 pub mod ui;
 pub mod vim;
 
@@ -277,6 +278,13 @@ pub struct App<'a> {
 
     pub show_logs: bool,
     pub show_help: bool,
+    pub show_emoji_picker: bool,
+    pub emoji_category_idx: usize,
+    pub emoji_picker_idx: usize,
+    pub emoji_search: String,
+    pub emoji_search_active: bool,
+    pub emoji_scroll: usize,
+    pub all_emoji_categories: Vec<emoji::EmojiCategory>,
 
     pub vim: Vim,
     pub input_widget: TextArea<'a>,
@@ -359,6 +367,13 @@ impl Default for App<'_> {
 
             show_logs: false,
             show_help: false,
+            show_emoji_picker: false,
+            emoji_category_idx: 0,
+            emoji_picker_idx: 0,
+            emoji_search: String::new(),
+            emoji_search_active: false,
+            emoji_scroll: 0,
+            all_emoji_categories: emoji::load_all(&project_dirs.config_dir()),
             vim: Vim::new(vim::Mode::Insert),
             input_border: vim::Mode::Insert.block(),
             input_widget,
@@ -853,6 +868,102 @@ impl App<'_> {
                     return;
                 }
 
+                if self.show_emoji_picker {
+                    if self.emoji_search_active {
+                        match key.code {
+                            KeyCode::Esc => {
+                                self.emoji_search.clear();
+                                self.emoji_search_active = false;
+                                self.emoji_picker_idx = 0;
+                                self.emoji_scroll = 0;
+                            }
+                            KeyCode::Enter => {
+                                let results = self.filtered_emojis();
+                                if self.emoji_picker_idx < results.len() {
+                                    self.input_widget.insert_str(&results[self.emoji_picker_idx].char);
+                                }
+                            }
+                            KeyCode::Up => {
+                                self.emoji_picker_idx =
+                                    self.emoji_picker_idx.saturating_sub(emoji::GRID_COLS);
+                            }
+                            KeyCode::Down => {
+                                self.emoji_picker_idx =
+                                    (self.emoji_picker_idx + emoji::GRID_COLS)
+                                        .min(self.filtered_emojis().len().saturating_sub(1));
+                            }
+                            KeyCode::Char('/') => {
+                                self.emoji_search.clear();
+                                self.emoji_search_active = false;
+                                self.emoji_picker_idx = 0;
+                                self.emoji_scroll = 0;
+                            }
+                            KeyCode::Backspace => {
+                                self.emoji_search.pop();
+                                self.emoji_picker_idx = 0;
+                            }
+                            KeyCode::Char(c) => {
+                                self.emoji_search.push(c);
+                                self.emoji_picker_idx = 0;
+                            }
+                            _ => {}
+                        }
+                    } else {
+                        let cat_len = self.all_emoji_categories[self.emoji_category_idx].emojis.len();
+                        match key.code {
+                            KeyCode::Esc => {
+                                self.show_emoji_picker = false;
+                            }
+                            KeyCode::Left | KeyCode::Char('H') => {
+                                self.emoji_category_idx = self
+                                    .emoji_category_idx
+                                    .saturating_sub(1);
+                                self.emoji_picker_idx = 0;
+                                self.emoji_scroll = 0;
+                            }
+                            KeyCode::Right | KeyCode::Char('L') => {
+                                self.emoji_category_idx = (self.emoji_category_idx + 1)
+                                    .min(self.all_emoji_categories.len().saturating_sub(1));
+                                self.emoji_picker_idx = 0;
+                                self.emoji_scroll = 0;
+                            }
+                            KeyCode::Char('h') => {
+                                self.emoji_picker_idx =
+                                    self.emoji_picker_idx.saturating_sub(1);
+                            }
+                            KeyCode::Char('l') => {
+                                self.emoji_picker_idx = (self.emoji_picker_idx + 1)
+                                    .min(cat_len.saturating_sub(1));
+                            }
+                            KeyCode::Up | KeyCode::Char('k') => {
+                                self.emoji_picker_idx =
+                                    self.emoji_picker_idx.saturating_sub(emoji::GRID_COLS);
+                            }
+                            KeyCode::Down | KeyCode::Char('j') => {
+                                self.emoji_picker_idx = (self.emoji_picker_idx + emoji::GRID_COLS)
+                                    .min(cat_len.saturating_sub(1));
+                            }
+                            KeyCode::Char('/') => {
+                                self.emoji_search.clear();
+                                self.emoji_search_active = true;
+                                self.emoji_picker_idx = 0;
+                                self.emoji_scroll = 0;
+                            }
+                            KeyCode::Enter => {
+                                if self.emoji_picker_idx < cat_len {
+                                    self.input_widget.insert_str(
+                                        &self.all_emoji_categories[self.emoji_category_idx].emojis
+                                            [self.emoji_picker_idx]
+                                            .char,
+                                    );
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    return;
+                }
+
                 self.key_buffer.push(key);
 
                 if self.key_matches(&[Key::ctrl('q')]) {
@@ -1003,6 +1114,10 @@ impl App<'_> {
                         self.attached_files
                             .push((path.to_str().unwrap().into(), kind));
                     }
+                } else if self.key_matches(&[Key::c(' '), Key::c('a'), Key::c('e')]) {
+                    self.show_emoji_picker = !self.show_emoji_picker;
+                    self.emoji_category_idx = 0;
+                    self.emoji_picker_idx = 0;
                 } else if self.key_matches(&[Key::c(' '), Key::c('p')]) {
                     if let Ok(text) = self.clipboard.get_text() {
                         self.input_widget.insert_str(&text);
@@ -1391,5 +1506,15 @@ impl App<'_> {
                     .unwrap_or(i64::MIN)
             });
         }
+    }
+
+    fn filtered_emojis(&self) -> Vec<emoji::EmojiEntry> {
+        let query = self.emoji_search.to_lowercase();
+        self.all_emoji_categories
+            .iter()
+            .flat_map(|cat| cat.emojis.iter())
+            .filter(|e| e.name.to_lowercase().contains(&query) || e.char.contains(&query))
+            .cloned()
+            .collect()
     }
 }

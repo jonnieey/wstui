@@ -2,6 +2,7 @@ pub mod message_list;
 pub mod text_input;
 
 use crate::{App, SelectedWidget};
+use crate::emoji;
 use log::trace;
 use message_list::{get_quoted_text, render_messages};
 use ratatui::{
@@ -10,11 +11,14 @@ use ratatui::{
     widgets::{Block, Borders, Clear, List, Paragraph, Wrap},
     Frame,
 };
+use ratatui::text::{Line, Span};
 use ratatui_image::{Resize, StatefulImage};
 use tui_logger::TuiLoggerWidget;
 use whatsrust as wr;
 
 pub fn draw(frame: &mut Frame, app: &mut App) {
+    frame.render_widget(Clear, frame.area());
+
     if let SelectedWidget::MessageView = app.selected_widget {
         let msg_id = app.message_list_state.get_selected_message().unwrap();
 
@@ -90,6 +94,10 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
 
     if app.show_help {
         render_help(frame, app);
+    }
+
+    if app.show_emoji_picker {
+        render_emoji_picker(frame, app);
     }
 }
 
@@ -168,6 +176,7 @@ fn help_bindings(app: &App) -> Vec<(String, String)> {
             ("Ctrl+x", "Send message"),
             ("Ctrl+e", "Edit externally"),
             ("<space> a f", "Attach file(s)"),
+            ("<space> a e", "Insert emoji"),
             ("<space> a r", "Pop last attachment"),
             ("<space> a R", "Clear all attachments"),
             ("<space> p", "Paste clipboard"),
@@ -229,6 +238,162 @@ fn render_help(frame: &mut Frame, app: &App) {
     let inner = block.inner(help_area);
     frame.render_widget(block, help_area);
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+}
+
+fn render_emoji_picker(frame: &mut Frame, app: &mut App) {
+    let area = frame.area();
+
+    // Dynamic popup width: ensure all category names fit
+    let max_cat_name = app.all_emoji_categories.iter().map(|c| c.name.len()).max().unwrap_or(8);
+    let min_tab_width = max_cat_name + 2;
+    let needed = (min_tab_width * app.all_emoji_categories.len()).max(46);
+    let popup_width = area.width.min(needed as u16).max(46);
+    let popup_height = (area.height.min(22)).max(8);
+    let popup_x = (area.width - popup_width) / 2;
+    let popup_y = (area.height - popup_height) / 2;
+    let popup_area = Rect { x: popup_x, y: popup_y, width: popup_width, height: popup_height };
+
+    frame.render_widget(Clear, popup_area);
+
+    let block = Block::bordered()
+        .title(" Emoji ")
+        .border_style(Style::default().fg(ratatui::style::Color::Cyan));
+    let inner = block.inner(popup_area);
+    frame.render_widget(block, popup_area);
+
+    let selected_row = app.emoji_picker_idx / emoji::GRID_COLS;
+
+    if app.emoji_search_active {
+        // Search mode
+        let [search_area, results_area, info_area] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .areas(inner);
+
+        frame.render_widget(
+            Paragraph::new(format!("/{}", app.emoji_search)).dark_gray(),
+            search_area,
+        );
+
+        let results = app.filtered_emojis();
+        let total_rows = (results.len().saturating_add(emoji::GRID_COLS - 1)) / emoji::GRID_COLS;
+        let visible_rows = (results_area.height as usize).max(1);
+
+        // Adjust scroll if selected row is out of view
+        if selected_row < app.emoji_scroll {
+            app.emoji_scroll = selected_row;
+        } else if selected_row >= app.emoji_scroll + visible_rows {
+            app.emoji_scroll = selected_row.saturating_sub(visible_rows - 1);
+        }
+        app.emoji_scroll = app.emoji_scroll.min(total_rows.saturating_sub(1));
+
+        // Render visible rows
+        let mut grid_lines = Vec::new();
+        let end_row = (app.emoji_scroll + visible_rows).min(total_rows);
+        for row in app.emoji_scroll..end_row {
+            let mut spans = Vec::new();
+            for col in 0..emoji::GRID_COLS {
+                let idx = row * emoji::GRID_COLS + col;
+                if idx >= results.len() {
+                    break;
+                }
+                let cell_width = (results_area.width as usize / emoji::GRID_COLS).max(4);
+                let label = format!(" {:<width$}", results[idx].char, width = cell_width.saturating_sub(1));
+                let span = if idx == app.emoji_picker_idx {
+                    Span::styled(label, Style::new().black().on_cyan())
+                } else {
+                    Span::raw(label)
+                };
+                spans.push(span);
+            }
+            if !spans.is_empty() {
+                grid_lines.push(Line::from(spans));
+            }
+        }
+        frame.render_widget(Paragraph::new(grid_lines), results_area);
+
+        let name = if app.emoji_picker_idx < results.len() {
+            &results[app.emoji_picker_idx].name
+        } else {
+            ""
+        };
+        frame.render_widget(
+            Paragraph::new(format!(":{}:  Enter-select  Esc-back", name)).dark_gray(),
+            info_area,
+        );
+    } else {
+        // Category grid mode
+        let [tabs_area, grid_area, info_area] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(1),
+        ])
+        .areas(inner);
+
+        // Category tabs
+        let col_w = (tabs_area.width as usize).max(app.all_emoji_categories.len()) / app.all_emoji_categories.len();
+        let mut tab_spans = Vec::new();
+        for (i, c) in app.all_emoji_categories.iter().enumerate() {
+            let label = &c.name[..c.name.len().min(col_w)];
+            let span = if i == app.emoji_category_idx {
+                Span::styled(format!(" {} ", label), Style::new().cyan().underlined())
+            } else {
+                Span::raw(format!(" {} ", label))
+            };
+            tab_spans.push(span);
+        }
+        frame.render_widget(Line::from(tab_spans), tabs_area);
+
+        let cat = &app.all_emoji_categories[app.emoji_category_idx];
+        let total_rows = (cat.emojis.len() + emoji::GRID_COLS - 1) / emoji::GRID_COLS;
+        let visible_rows = (grid_area.height as usize).max(1);
+
+        // Adjust scroll if selected row is out of view
+        if selected_row < app.emoji_scroll {
+            app.emoji_scroll = selected_row;
+        } else if selected_row >= app.emoji_scroll + visible_rows {
+            app.emoji_scroll = selected_row.saturating_sub(visible_rows - 1);
+        }
+        app.emoji_scroll = app.emoji_scroll.min(total_rows.saturating_sub(1));
+
+        // Emoji grid - render visible rows only
+        let mut grid_lines = Vec::new();
+        let end_row = (app.emoji_scroll + visible_rows).min(total_rows);
+        for row in app.emoji_scroll..end_row {
+            let mut spans = Vec::new();
+            for col in 0..emoji::GRID_COLS {
+                let idx = row * emoji::GRID_COLS + col;
+                if idx >= cat.emojis.len() {
+                    break;
+                }
+                let entry = &cat.emojis[idx];
+                let cell_width = (grid_area.width as usize / emoji::GRID_COLS).max(4);
+                let label = format!(" {:<width$}", entry.char, width = cell_width.saturating_sub(1));
+                let span = if idx == app.emoji_picker_idx {
+                    Span::styled(label, Style::new().black().on_cyan())
+                } else {
+                    Span::raw(label)
+                };
+                spans.push(span);
+            }
+            if !spans.is_empty() {
+                grid_lines.push(Line::from(spans));
+            }
+        }
+        frame.render_widget(Paragraph::new(grid_lines), grid_area);
+
+        let name = if app.emoji_picker_idx < cat.emojis.len() {
+            &cat.emojis[app.emoji_picker_idx].name
+        } else {
+            ""
+        };
+        frame.render_widget(
+            Paragraph::new(format!(":{}:  /-search  Enter-select  Esc-close", name)).dark_gray(),
+            info_area,
+        );
+    }
 }
 
 pub fn render_chats(frame: &mut Frame, app: &mut App, area: Rect) {
