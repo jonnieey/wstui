@@ -65,6 +65,7 @@ pub struct Config {
     pub auto_load_videos: bool,
     pub auto_load_documents: bool,
     pub auto_load_audio: bool,
+    pub notify_broadcasts: bool,
 }
 
 fn load_config() -> Config {
@@ -73,6 +74,7 @@ fn load_config() -> Config {
     let mut auto_load_videos = false;
     let mut auto_load_documents = false;
     let mut auto_load_audio = false;
+    let mut notify_broadcasts = true;
     if let Some(project_dirs) = ProjectDirs::from("com", "nullptr", "wstui") {
         let config_path = project_dirs.config_dir().join("config");
         if let Ok(content) = std::fs::read_to_string(config_path) {
@@ -94,6 +96,8 @@ fn load_config() -> Config {
                         auto_load_documents = value == "true";
                     } else if key == "auto_load_audio" {
                         auto_load_audio = value == "true";
+                    } else if key == "notify_broadcasts" {
+                        notify_broadcasts = value == "true";
                     }
                 }
             }
@@ -105,6 +109,7 @@ fn load_config() -> Config {
         auto_load_videos,
         auto_load_documents,
         auto_load_audio,
+        notify_broadcasts,
     }
 }
 
@@ -741,6 +746,10 @@ impl App<'_> {
 
     fn handle_notification(&self, message: &wr::Message) {
         if message.info.is_from_me {
+            return;
+        }
+
+        if !self.config.notify_broadcasts && message.info.chat.0.contains("@broadcast") {
             return;
         }
 
