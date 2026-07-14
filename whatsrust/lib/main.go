@@ -131,6 +131,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/appstate"
+	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/proto/waWeb"
 	"go.mau.fi/whatsmeow/store/sqlstore"
@@ -768,6 +769,28 @@ func AddEventHandlers() {
 		case *events.Message:
 			HandleMessage(evt.Info, evt.Message, false)
 
+		case *events.FBMessage:
+			if consumerApp := evt.GetConsumerApplication(); consumerApp != nil {
+				if payload := consumerApp.GetPayload(); payload != nil {
+					if content := payload.GetContent(); content != nil {
+						switch typed := content.Content.(type) {
+						case *waConsumerApplication.ConsumerApplication_Content_MessageText:
+							text := typed.MessageText.GetText()
+							HandleMessage(evt.Info, &waE2E.Message{Conversation: proto.String(text)}, false)
+						case *waConsumerApplication.ConsumerApplication_Content_ExtendedTextMessage:
+							text := typed.ExtendedTextMessage.GetText().GetText()
+							HandleMessage(evt.Info, &waE2E.Message{
+								ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: proto.String(text)},
+							}, false)
+						default:
+							LOG_DEBUG("Unhandled FBMessage content type from %s", evt.Info.Sender)
+						}
+					}
+				}
+			} else {
+				LOG_DEBUG("FBMessage without ConsumerApplication from %s", evt.Info.Sender)
+			}
+
 		case *events.Receipt:
 
 			receiptKind := -1
@@ -889,19 +912,22 @@ func C_SendMessage(cjid C.JID, messageType C.uint8_t, messageContent unsafe.Poin
 
 	sendResponse, err := client.SendMessage(context.Background(), jid, message)
 	if err != nil {
-		panic(err)
-	} else {
-		var messageInfo types.MessageInfo
-		messageInfo.Chat = jid
-		messageInfo.IsFromMe = true
-		messageInfo.Sender = *client.Store.ID
-
-		messageInfo.ID = sendResponse.ID
-		messageInfo.Timestamp = sendResponse.Timestamp
-
-		LOG_INFO("Message sent: %s %s", messageInfo.ID, messageInfo.Chat)
-		HandleMessage(messageInfo, message, false)
+		LOG_ERROR("Failed to send message: %v", err)
+		return
 	}
+
+	var messageInfo types.MessageInfo
+	messageInfo.Chat = jid
+	messageInfo.IsFromMe = true
+	if client.Store.ID != nil {
+		messageInfo.Sender = *client.Store.ID
+	}
+
+	messageInfo.ID = sendResponse.ID
+	messageInfo.Timestamp = sendResponse.Timestamp
+
+	LOG_INFO("Message sent: %s %s", messageInfo.ID, messageInfo.Chat)
+	HandleMessage(messageInfo, message, false)
 }
 
 // TODO: Free the memory allocated for C.JID and C.Contact
