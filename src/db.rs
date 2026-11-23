@@ -73,7 +73,7 @@ impl DatabaseHandler {
                             .prepare("INSERT OR REPLACE INTO text_messages (id, chat_jid, sender_jid, timestamp, quote_id, is_from_me, read, message) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
                             .unwrap();
                         let mut file_stmt = tx
-                            .prepare("INSERT OR REPLACE INTO file_messages (id, chat_jid, sender_jid, timestamp, quote_id, is_from_me, read, kind, path, file_id, caption) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+                            .prepare("INSERT OR REPLACE INTO file_messages (id, chat_jid, sender_jid, timestamp, quote_id, is_from_me, read, kind, path, file_id, caption, is_view_once) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
                             .unwrap();
                         for msg in &messages {
                             match &msg.message {
@@ -105,6 +105,7 @@ impl DatabaseHandler {
                                             file.path,
                                             file.file_id,
                                             file.caption,
+                                            msg.info.is_view_once,
                                         ])
                                         .unwrap();
                                 }
@@ -192,6 +193,7 @@ impl DatabaseHandler {
                                     quote_id: quote_id.map(|q| q.into()),
                                     is_from_me,
                                     read_by,
+                                    is_view_once: false,
                                 },
                                 message: wr::MessageContent::Text(message.into()),
                             })
@@ -215,6 +217,7 @@ impl DatabaseHandler {
                             let path: String = row.get(8).unwrap();
                             let file_id: String = row.get(9).unwrap();
                             let caption: Option<String> = row.get(10).unwrap_or(None);
+                            let is_view_once: bool = row.get(11).unwrap_or(false);
 
                             Ok(wr::Message {
                                 info: wr::MessageInfo {
@@ -225,6 +228,7 @@ impl DatabaseHandler {
                                     quote_id: quote_id.map(|q| q.into()),
                                     is_from_me,
                                     read_by,
+                                    is_view_once,
                                 },
                                 message: wr::MessageContent::File(wr::FileContent {
                                     kind: wr::FileKind::from_repr(kind).unwrap(),
@@ -323,11 +327,29 @@ impl DatabaseHandler {
                                 kind INTEGER,
                                 path TEXT,
                                 file_id TEXT,
-                                caption TEXT
+                                caption TEXT,
+                                is_view_once INTEGER NOT NULL DEFAULT 0
                             )",
                             [],
                         )
                         .unwrap();
+
+                    let has_view_once = self
+                        .db
+                        .prepare("PRAGMA table_info(file_messages)")
+                        .unwrap()
+                        .query_map([], |row| row.get::<_, String>(1))
+                        .unwrap()
+                        .filter_map(Result::ok)
+                        .any(|name| name == "is_view_once");
+                    if !has_view_once {
+                        self.db
+                            .execute(
+                                "ALTER TABLE file_messages ADD COLUMN is_view_once INTEGER NOT NULL DEFAULT 0",
+                                [],
+                            )
+                            .unwrap();
+                    }
                 }
             }
         }

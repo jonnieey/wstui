@@ -4,25 +4,24 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-notify-rust = "4"
-log = "0.4"
-whatsrust = { path = "whatsrust" }
-clap = { version = "4.5", features = ["derive"] }
-textwrap = "0.16.2"
+arboard = { version = "3.6.1", features = ["wayland-data-control"] }
 chrono = "0.4.43"
+clap = { version = "4.5", features = ["derive"] }
+directories = "6.0.0"
+edit = "0.1.5"
 image = "0.25.9"
-rusqlite = { version = "0.34.0", features = ["bundled"] }
+log = "0.4"
+notify-rust = "4"
+open = "5.3.3"
+qr2term = "0.3.3"
 ratatui = "0.30.0"
 ratatui-image = "10.0.6"
-strum = { version = "0.27", features = ["derive"] }
 ratatui-textarea = "0.8.0"
-tui-logger = "0.18.1"
-qr2term = "0.3.3"
 rfd = "0.17.2"
-open = "5.3.3"
+rusqlite = { version = "0.34.0", features = ["bundled"] }
+strum = { version = "0.27", features = ["derive"] }
 tempfile = "3.26.0"
-directories = "6.0.0"
-arboard = { version = "3.6.1", features = ["wayland-data-control"] }
-edit = "0.1.5"
+textwrap = "0.16.2"
+tui-logger = "0.18.1"
+whatsrust = { path = "whatsrust" }
 # simple_logger = { version = "5.2.0", default-features = false, features = ["stderr"] }
-

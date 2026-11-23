@@ -123,6 +123,9 @@ fn render_message(
     if message.info.read_by >= 1 {
         header.push(" ✓".into());
     }
+    if message.info.is_view_once {
+        header.push(" 👁 view once".into());
+    }
     header.push(" ".into());
     let msg_block = Block::default().borders(Borders::NONE).title(header);
 

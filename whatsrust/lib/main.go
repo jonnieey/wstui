@@ -41,6 +41,7 @@ typedef struct {
 	bool isFromMe;
 	char* quoteID;
 	uint16_t readBy;
+	bool isViewOnce;
 } MessageInfo;
 
 typedef struct {
@@ -452,6 +453,46 @@ func ContentToWaE2EMessage(messageType C.uint8_t, messageContent unsafe.Pointer,
 	}
 }
 
+// IsViewOnceWrapper reports whether the message is wrapped in one of the
+// view-once containers (the media itself lives in the wrapper's Message field).
+func IsViewOnceWrapper(msg *waE2E.Message) bool {
+	if msg == nil {
+		return false
+	}
+	return msg.GetViewOnceMessage() != nil ||
+		msg.GetViewOnceMessageV2() != nil ||
+		msg.GetViewOnceMessageV2Extension() != nil
+}
+
+// IsViewOnceMessage reports whether an already-unwrapped media message carries
+// the view-once flag (live events are unwrapped by whatsmeow before dispatch).
+func IsViewOnceMessage(msg *waE2E.Message) bool {
+	if msg == nil {
+		return false
+	}
+	if img := msg.GetImageMessage(); img != nil && img.GetViewOnce() {
+		return true
+	}
+	if vid := msg.GetVideoMessage(); vid != nil && vid.GetViewOnce() {
+		return true
+	}
+	if aud := msg.GetAudioMessage(); aud != nil && aud.GetViewOnce() {
+		return true
+	}
+	return false
+}
+
+// UnwrapMessage resolves wrapper messages (view-once, ephemeral, device-sent,
+// document-with-caption, edited) to their inner content. whatsmeow already does
+// this for live events, but HistorySync hands us the raw message.
+func UnwrapMessage(msg *waE2E.Message) *waE2E.Message {
+	if msg == nil {
+		return nil
+	}
+	evt := &events.Message{RawMessage: msg}
+	return evt.UnwrapRaw().Message
+}
+
 func HandleMessage(info types.MessageInfo, msg *waE2E.Message, isSync bool) {
 	// Normalize chat and sender ids (LID→PN, broadcast→per-sender) so Rust sees canonical ids.
 	if normalizedChat := GetChatId(client, &info.Chat, &info.Sender); normalizedChat != "" {
@@ -469,14 +510,23 @@ func HandleMessage(info types.MessageInfo, msg *waE2E.Message, isSync bool) {
 	sender := info.Sender
 	timestamp := info.Timestamp.Unix()
 
+	// View-once media arrives wrapped; mark and unwrap before inspecting content.
+	isViewOnce := IsViewOnceWrapper(msg)
+	msg = UnwrapMessage(msg)
+	if msg == nil {
+		return
+	}
+	isViewOnce = isViewOnce || IsViewOnceMessage(msg)
+
 	cinfo := C.MessageInfo{
-		id:        C.CString(info.ID),
-		chat:      jidToC(chat),
-		sender:    jidToC(sender),
-		timestamp: C.int64_t(timestamp),
-		isFromMe:  C.bool(info.IsFromMe),
-		quoteID:   nil,
-		readBy:    C.uint16_t(0),
+		id:         C.CString(info.ID),
+		chat:       jidToC(chat),
+		sender:     jidToC(sender),
+		timestamp:  C.int64_t(timestamp),
+		isFromMe:   C.bool(info.IsFromMe),
+		quoteID:    nil,
+		readBy:     C.uint16_t(0),
+		isViewOnce: C.bool(isViewOnce),
 	}
 
 	if msg.Conversation != nil {

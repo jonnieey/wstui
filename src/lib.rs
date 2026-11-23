@@ -784,7 +784,7 @@ impl App<'_> {
         let body = match &message.message {
             wr::MessageContent::Text(text) => text.to_string(),
             wr::MessageContent::File(file) => {
-                if let Some(caption) = &file.caption {
+                let body = if let Some(caption) = &file.caption {
                     caption.to_string()
                 } else {
                     match file.kind {
@@ -794,6 +794,11 @@ impl App<'_> {
                         wr::FileKind::Document => "Sent a document".to_string(),
                         wr::FileKind::Sticker => "Sent a sticker".to_string(),
                     }
+                };
+                if message.info.is_view_once {
+                    format!("{body} (view once)")
+                } else {
+                    body
                 }
             }
         };

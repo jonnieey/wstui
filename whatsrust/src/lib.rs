@@ -74,6 +74,7 @@ struct CMessageInfo {
     is_from_me: bool,
     quote_id: *const c_char,
     read_by: u16,
+    is_view_once: bool,
 }
 
 #[repr(C)]
@@ -122,6 +123,7 @@ pub struct MessageInfo {
     pub is_from_me: bool,
     pub quote_id: Option<Arc<str>>,
     pub read_by: u16,
+    pub is_view_once: bool,
 }
 
 #[derive(FromRepr)]
@@ -401,6 +403,7 @@ impl CallbackTranslator<*const CMessage> for Message {
                 is_from_me: msg.info.is_from_me,
                 quote_id,
                 read_by: msg.info.read_by,
+                is_view_once: msg.info.is_view_once,
             },
             message,
         }

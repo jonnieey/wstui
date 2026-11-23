@@ -22,8 +22,17 @@ pub fn draw(frame: &mut Frame, app: &mut App) {
     if let SelectedWidget::MessageView = app.selected_widget {
         let msg_id = app.message_list_state.get_selected_message().unwrap();
 
+        let view_once = app
+            .messages
+            .get(&msg_id)
+            .map(|m| m.info.is_view_once)
+            .unwrap_or(false);
         let block = Block::default()
-            .title("Message")
+            .title(if view_once {
+                "Message (view once)"
+            } else {
+                "Message"
+            })
             .borders(Borders::ALL)
             .border_style(Style::default().fg(
                 if let SelectedWidget::MessageView = app.selected_widget {
